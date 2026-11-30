@@ -84,8 +84,34 @@ BOT_CHATS_FILE = "bot_chats.json"
 NOTIFICATIONS_FILE = "notifications.json"
 FSUB_VERIFIED_FILE = "fsub_verified.json"
 BOT_MTPROTO_SESSION_FILE = "bot_mtproto_session.txt"
-API_ID = 36035817
-API_HASH = "bc844f2ada4cd0d5a432a10fecdde072"
+# ── TELEGRAM MTProto API CREDENTIALS ──────────────────────────────────────
+# The old hard-coded pair (36035817 / bc844f2ada4cd0d5a432a10fecdde072) is DEAD.
+# Telegram answers "The api_id/api_hash combination is invalid" for it, which is
+# exactly the "❌ Error sending code" you saw.
+#
+# Fix it once (free, 2 minutes):
+#   1. open  https://my.telegram.org  and log in with your Telegram account
+#   2. "API development tools"  ->  create an app (any name / app title)
+#   3. copy the  API ID  and  API hash
+#   4. paste them below  (or set env vars TELEGRAM_API_ID / TELEGRAM_API_HASH)
+#   5. restart the bot
+#
+# Never borrow somebody else's api_id/api_hash: Telegram bans the account.
+API_ID = int(os.environ.get("TELEGRAM_API_ID") or 0) or 36035817
+API_HASH = os.environ.get("TELEGRAM_API_HASH") or "bc844f2ada4cd0d5a432a10fecdde072"
+
+API_CRED_HELP = (
+    "<b>Telegram rejected the API credentials.</b>\n"
+    "<code>api_id/api_hash combination is invalid</code>\n\n"
+    "<b>Fix it once (free, 2 minutes):</b>\n"
+    "1. Open <code>https://my.telegram.org</code> and log in.\n"
+    "2. Tap <b>API development tools</b> → create an app (any name).\n"
+    "3. Copy <b>API ID</b> and <b>API hash</b>.\n"
+    "4. Paste them into <code>API_ID</code> / <code>API_HASH</code> at the top of the file "
+    "(or set <code>TELEGRAM_API_ID</code> / <code>TELEGRAM_API_HASH</code>).\n"
+    "5. Restart the bot.\n\n"
+    "<b>Do NOT use someone else's api_id — Telegram bans the account.</b>"
+)
 ADMIN_ID = 8532267847
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -238,6 +264,12 @@ def _err(t, m):  return _q(f"{emo('fire','❌')} <b>{t}</b>\n\n{m}")
 def _ok(t, m):   return _q(f"{emo('check','✅')} <b>{t}</b>\n\n{m}")
 def _warn(t, m): return _q(f"{emo('fire','⚠️')} <b>{t}</b>\n\n{m}")
 def _exc(t, e):  return _q(f"{emo('fire','❌')} <b>{t}:</b>\n<code>{html.escape(str(e)[:200])}</code>")
+
+def _is_api_cred_error(ex) -> bool:
+    """Telegram raises this when api_id/api_hash do not belong together
+    (deleted app, typo, or a borrowed pair)."""
+    s = str(ex).lower()
+    return ("api_id/api_hash" in s) or ("api_id/api_hash combination is invalid" in s)
 
 _BTN_FIELDS = None
 
@@ -2746,6 +2778,14 @@ async def _submit_login_code(uid: int, code: str, msg: Message = None, cb: Callb
                 await safe_answer(msg, build_input("code", state.get("otp", ""), note), reply_markup=kb_otp_pad(state.get("otp", "")))
             return
         except Exception as e:
+            if _is_api_cred_error(e):
+                await cleanup_login(uid)
+                if cb:
+                    return await safe_edit(cb, _err("Invalid API credentials", API_CRED_HELP), kb_login_start())
+                if msg:
+                    return await safe_answer(msg, _err("Invalid API credentials", API_CRED_HELP),
+                                             reply_markup=kb_login_start())
+                return
             if cb:
                 await safe_edit(cb, _exc("Login Error", e), kb_otp_pad(state.get("otp", "")))
             elif msg:
@@ -2795,6 +2835,11 @@ async def handle_login_text(msg):
                     await c.disconnect()
                 except Exception:
                     pass
+            if _is_api_cred_error(e):
+                return await safe_answer(
+                    msg,
+                    _err("Invalid API credentials", API_CRED_HELP),
+                    reply_markup=kb_login_start())
             await safe_answer(msg, _exc("Session Login Error", e),
                               reply_markup=_kb([ibtn("Cancel Login", callback_data="access_sub", style="danger", icon=ACC["cancel"])]))
         return
@@ -2826,6 +2871,12 @@ async def handle_login_text(msg):
         except FloodWaitError as e:
             await safe_answer(msg, _warn("Too many attempts.", f"<b>Try again in {e.seconds}s.</b>"))
         except Exception as e:
+            if _is_api_cred_error(e):
+                await cleanup_login(uid)
+                return await safe_answer(
+                    msg,
+                    _err("Invalid API credentials", API_CRED_HELP),
+                    reply_markup=kb_login_start())
             await safe_answer(msg, _exc("Error sending code", e))
 
     elif step == "code":
@@ -2845,6 +2896,9 @@ async def handle_login_text(msg):
         except FloodWaitError as e:
             return await safe_answer(msg, _warn("Too many password attempts.", f"<b>Wait {e.seconds}s and try again.</b>"))
         except Exception as e:
+            if _is_api_cred_error(e):
+                return await safe_answer(msg, _err("Invalid API credentials", API_CRED_HELP),
+                                         reply_markup=kb_login_start())
             return await safe_answer(msg, _exc("2FA Login Error", e))
         await finalize_login(msg, uid, client, device_profile=state.get("device_profile"))
 
@@ -10980,6 +11034,23 @@ async def main():
     global BOT_USERNAME, _BOT_MTPROTO, _SUPERVISOR_TASK
     try:
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+
+        # ── Validate MTProto credentials before anything else ──
+        if not API_ID or not API_HASH:
+            print("\n" + "=" * 66)
+            print("🛑 API_ID / API_HASH are missing.")
+            print("   Create an app at https://my.telegram.org -> API development tools")
+            print("   and set API_ID / API_HASH (or TELEGRAM_API_ID / TELEGRAM_API_HASH).")
+            print("=" * 66 + "\n")
+            return
+        if int(API_ID) == 36035817:
+            print("\n" + "=" * 66)
+            print("⚠️  You are still using the OLD api_id 36035817.")
+            print("   Telegram now answers 'api_id/api_hash combination is invalid' for it,")
+            print("   so phone login and session login will FAIL.")
+            print("   👉 Create your own app at https://my.telegram.org and set")
+            print("      API_ID / API_HASH at the top of this file.")
+            print("=" * 66 + "\n")
 
         # Pre-validate token BEFORE starting polling: prevents endless retry loop
         try:
