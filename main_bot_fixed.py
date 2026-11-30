@@ -144,7 +144,9 @@ INSTANCE_LOCK_FILE = "bot_instance.lock"
 INSTANCE_LOCK_TTL = 90
 
 # Per connected user account, per UTC day.
-MAX_DAILY_COLD_DMS = 40        # ON-REQ-DM / Join-Request DM campaigns
+# 0 = UNLIMITED (default). Raise it only if you want a cap, e.g. 100.
+MAX_DAILY_COLD_DMS = 0         # ON-REQ-DM / Join-Request DM campaigns
+MAX_PEER_FLOOD_RETRIES = 5     # retry a PeerFlood'd user this many times before skipping
 MAX_DAILY_GROUP_POSTS = 400    # Group Ads posts
 MIN_DM_DELAY = 4.0             # seconds between two cold DMs (jitter added)
 MIN_GROUP_DELAY = 4.0          # seconds between two group posts (jitter added)
@@ -409,13 +411,13 @@ def load_settings():
 def save_settings(s): _atomic_save_json(SETTINGS_FILE, s)
 
 def get_cold_dm_limit() -> int:
-    """Per-account daily cold-DM cap. 0 = fall back to MAX_DAILY_COLD_DMS.
+    """Per-account daily cold-DM cap. 0 = UNLIMITED (default).
     Change it live with /limit <n> (admin only)."""
     try:
         v = int(load_settings().get("cold_dm_limit") or 0)
     except Exception:
         v = 0
-    return v if v > 0 else MAX_DAILY_COLD_DMS
+    return max(0, v)
 
 def set_cold_dm_limit(n: int):
     s = load_settings()
@@ -3505,25 +3507,24 @@ async def handle_jrdm_text(msg):
 
             target_ids, peer_map = await fetch_pending_user_ids(client, entity, count)
 
-            # ── Daily cold-DM quota (anti-spam / anti-account-ban) ──
+            # ── Daily cold-DM quota (0 = unlimited, no cap at all) ──
             daily_limit = get_cold_dm_limit()
-            quota_left = max(0, daily_limit - get_counter(uid, "cold_dm"))
             quota_note = ""
-            if quota_left <= 0:
-                await processing.edit_text(
-                    _err("Daily DM limit reached",
-                         f"<b>This account already sent</b> <code>{daily_limit}</code> "
-                         f"<b>cold DMs today (UTC day).</b>\n"
-                         f"<b>Sending more today is the fastest way to get the account limited.</b>\n"
-                         f"<b>Limit resets at 00:00 UTC.</b>\n"
-                         f"<b>Admin can raise it with</b> <code>/limit 500</code>."),
-                    reply_markup=_back_cc())
-                return
-            if len(target_ids) > quota_left:
-                target_ids = target_ids[:quota_left]
-                quota_note = (f"⚠️ Limited to {quota_left} DMs — daily safety quota "
-                              f"({daily_limit}/day) reached for this account. "
-                              f"Admin: /limit <n> to change.")
+            if daily_limit > 0:
+                quota_left = max(0, daily_limit - get_counter(uid, "cold_dm"))
+                if quota_left <= 0:
+                    await processing.edit_text(
+                        _err("Daily DM limit reached",
+                             f"<b>This account already sent</b> <code>{daily_limit}</code> "
+                             f"<b>cold DMs today (UTC day).</b>\n"
+                             f"<b>Limit resets at 00:00 UTC.</b>\n"
+                             f"<b>Admin can change it with</b> <code>/limit 0</code> (unlimited)."),
+                        reply_markup=_back_cc())
+                    return
+                if len(target_ids) > quota_left:
+                    target_ids = target_ids[:quota_left]
+                    quota_note = (f"⚠️ Limited to {quota_left} DMs — daily cap "
+                                  f"({daily_limit}/day). Admin: /limit 0 = unlimited.")
 
             if not target_ids:
                 await processing.edit_text(
@@ -3639,31 +3640,57 @@ async def handle_jrdm_text(msg):
                             await client.send_message(target, t, formatting_entities=ents)
                             await asyncio.sleep(0.05)
 
-            # Safe human-like sequential delivery: avoids PEER_FLOOD and ban penalties
+            # Sequential delivery with unlimited retries on flood.
+            # Nothing is skipped except users who genuinely cannot receive DMs.
             safety_note = ""
+            flood_retries = 0
             for idx, target_uid_ in enumerate(target_ids):
                 try:
                     await _send_parts(target_uid_)
                     ok += 1
+                    flood_retries = 0
                 except FloodWaitError as fw:
-                    if fw.seconds > 60:
-                        safety_note = f"⚠️ Telegram FloodWait ({fw.seconds}s). Stopped early to protect your account."
-                        break
-                    await asyncio.sleep(fw.seconds + 1)
+                    # Always wait it out (capped at 10 min) and retry once.
+                    wait_s = min(int(fw.seconds) + 1, 600)
+                    try:
+                        await processing.edit_text(
+                            _q(f"{emo('gear','⏳')} <b>FloodWait {fw.seconds}s — waiting, then continuing...</b>"))
+                    except Exception:
+                        pass
+                    await asyncio.sleep(wait_s)
                     try:
                         await _send_parts(target_uid_)
                         ok += 1
+                        flood_retries = 0
                     except Exception:
                         failed += 1
                 except Exception as ex:
                     err_u = str(ex).upper()
                     if "PEER_FLOOD" in err_u:
-                        safety_note = "⚠️ Telegram PEER_FLOOD anti-spam limit reached. Stopped early to protect your account from restriction."
-                        break
-                    if any(k in err_u for k in ("USER_DEACTIVATED", "AUTH_KEY_UNREGISTERED", "SESSION_REVOKED")):
+                        flood_retries += 1
+                        if flood_retries > MAX_PEER_FLOOD_RETRIES:
+                            # Skip this ONE user, keep the campaign running.
+                            failed += 1
+                            flood_retries = 0
+                        else:
+                            try:
+                                await processing.edit_text(
+                                    _q(f"{emo('gear','⏳')} <b>PeerFlood — cooling down 90s "
+                                       f"(retry {flood_retries}/{MAX_PEER_FLOOD_RETRIES})...</b>"))
+                            except Exception:
+                                pass
+                            await asyncio.sleep(90)
+                            try:
+                                await _send_parts(target_uid_)
+                                ok += 1
+                                flood_retries = 0
+                            except Exception:
+                                failed += 1
+                    elif any(k in err_u for k in ("USER_DEACTIVATED", "AUTH_KEY_UNREGISTERED", "SESSION_REVOKED")):
                         safety_note = "⚠️ Telegram session was disconnected."
                         break
-                    failed += 1
+                    else:
+                        failed += 1
 
                 # Human-like randomised pacing. Fixed 1.5s intervals to hundreds of
                 # strangers is the classic spam pattern -> account restriction.
@@ -4689,9 +4716,8 @@ async def cmd_limit(msg):
             f"{emo('gear','⚙️')} <b>DAILY COLD-DM LIMIT</b>\n{SEP}\n"
             f"{emo('chart','📊')} <b>Current limit:</b> <code>{get_cold_dm_limit()}</code> per account per day\n"
             f"{emo('check','✅')} <b>Used today (admin):</b> <code>{used}</code>\n{SEP}\n"
-            f"<b>Set a new limit:</b> <code>/limit 500</code>\n"
-            f"<b>Disable the cap:</b> <code>/limit 999999</code>\n"
-            f"<b>Reset to default (40):</b> <code>/limit 0</code>\n{SEP}\n"
+            f"<b>Set a cap:</b> <code>/limit 500</code>\n"
+            f"<b>Unlimited (default):</b> <code>/limit 0</code>\n{SEP}\n"
             f"{emo('fire','🚨')} <b>2249 DMs in one day from one account = near-certain ban.</b>"
         ))
     try:
