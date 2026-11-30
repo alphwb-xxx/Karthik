@@ -403,8 +403,24 @@ def load_settings():
         "fsub_channel_title": d.get("fsub_channel_title") or "",
         "fsub_channel_link": d.get("fsub_channel_link") or "",
         "fsub_channel_username": d.get("fsub_channel_username") or "",
+        # 0 = use MAX_DAILY_COLD_DMS. Admin can change it live with /limit <n>
+        "cold_dm_limit": int(d.get("cold_dm_limit") or 0),
     }
 def save_settings(s): _atomic_save_json(SETTINGS_FILE, s)
+
+def get_cold_dm_limit() -> int:
+    """Per-account daily cold-DM cap. 0 = fall back to MAX_DAILY_COLD_DMS.
+    Change it live with /limit <n> (admin only)."""
+    try:
+        v = int(load_settings().get("cold_dm_limit") or 0)
+    except Exception:
+        v = 0
+    return v if v > 0 else MAX_DAILY_COLD_DMS
+
+def set_cold_dm_limit(n: int):
+    s = load_settings()
+    s["cold_dm_limit"] = max(0, int(n))
+    save_settings(s)
 
 def load_fsub_verified():
     d = _load(FSUB_VERIFIED_FILE, {})
@@ -3490,21 +3506,24 @@ async def handle_jrdm_text(msg):
             target_ids, peer_map = await fetch_pending_user_ids(client, entity, count)
 
             # ── Daily cold-DM quota (anti-spam / anti-account-ban) ──
-            quota_left = max(0, MAX_DAILY_COLD_DMS - get_counter(uid, "cold_dm"))
+            daily_limit = get_cold_dm_limit()
+            quota_left = max(0, daily_limit - get_counter(uid, "cold_dm"))
             quota_note = ""
             if quota_left <= 0:
                 await processing.edit_text(
                     _err("Daily DM limit reached",
-                         f"<b>This account already sent</b> <code>{MAX_DAILY_COLD_DMS}</code> "
+                         f"<b>This account already sent</b> <code>{daily_limit}</code> "
                          f"<b>cold DMs today (UTC day).</b>\n"
                          f"<b>Sending more today is the fastest way to get the account limited.</b>\n"
-                         f"<b>Limit resets at 00:00 UTC.</b>"),
+                         f"<b>Limit resets at 00:00 UTC.</b>\n"
+                         f"<b>Admin can raise it with</b> <code>/limit 500</code>."),
                     reply_markup=_back_cc())
                 return
             if len(target_ids) > quota_left:
                 target_ids = target_ids[:quota_left]
                 quota_note = (f"⚠️ Limited to {quota_left} DMs — daily safety quota "
-                              f"({MAX_DAILY_COLD_DMS}/day) reached for this account.")
+                              f"({daily_limit}/day) reached for this account. "
+                              f"Admin: /limit <n> to change.")
 
             if not target_ids:
                 await processing.edit_text(
@@ -4658,6 +4677,38 @@ async def cmd_admin(msg):
     if msg.from_user.id != ADMIN_ID: return
     await safe_answer(msg, build_admin(), reply_markup=kb_admin())
 
+@dp.message(Command("limit"))
+async def cmd_limit(msg):
+    """Admin: show or change the per-account daily cold-DM cap."""
+    if msg.from_user.id != ADMIN_ID:
+        return
+    parts = (msg.text or "").split()
+    if len(parts) < 2:
+        used = get_counter(ADMIN_ID, "cold_dm")
+        return await safe_answer(msg, _q(
+            f"{emo('gear','⚙️')} <b>DAILY COLD-DM LIMIT</b>\n{SEP}\n"
+            f"{emo('chart','📊')} <b>Current limit:</b> <code>{get_cold_dm_limit()}</code> per account per day\n"
+            f"{emo('check','✅')} <b>Used today (admin):</b> <code>{used}</code>\n{SEP}\n"
+            f"<b>Set a new limit:</b> <code>/limit 500</code>\n"
+            f"<b>Disable the cap:</b> <code>/limit 999999</code>\n"
+            f"<b>Reset to default (40):</b> <code>/limit 0</code>\n{SEP}\n"
+            f"{emo('fire','🚨')} <b>2249 DMs in one day from one account = near-certain ban.</b>"
+        ))
+    try:
+        n = int(parts[1])
+    except ValueError:
+        return await safe_answer(msg, _err("Invalid number", "<b>Send</b> <code>/limit 500</code>"))
+    if n < 0:
+        return await safe_answer(msg, _err("Invalid number", "<b>Limit cannot be negative.</b>"))
+    set_cold_dm_limit(n)
+    eff = get_cold_dm_limit()
+    return await safe_answer(msg, _q(
+        f"{emo('check','✅')} <b>DAILY COLD-DM LIMIT UPDATED</b>\n{SEP}\n"
+        f"{emo('chart','📊')} <b>New limit:</b> <code>{eff}</code> per account per day\n"
+        f"{emo('gear','⚙️')} <b>Resets at 00:00 UTC.</b>\n{SEP}\n"
+        f"{emo('fire','⚠️')} <b>Higher limit = higher ban risk. 40-100/day is safe.</b>"
+    ))
+
 @dp.message(Command("doctor"))
 async def cmd_doctor(msg):
     """Admin-only diagnostics for the two failures you were hitting:
@@ -4673,6 +4724,7 @@ async def cmd_doctor(msg):
             f"{emo('user','👤')} <b>Live user clients:</b> <code>{len(_USER_CLIENTS)}</code> · "
             f"<b>Active leases:</b> <code>{len(_USER_CLIENT_LEASES)}</code>\n"
             f"{emo('gem','💎')} <b>Saved sessions:</b> <code>{sum(1 for u in load_users().values() if isinstance(u, dict) and u.get('session'))}</code>\n"
+            f"{emo('chart','📊')} <b>Cold DM limit:</b> <code>{get_cold_dm_limit()}</code> per account\n"
             f"{emo('chart','📊')} <b>Cold DMs today:</b> <code>{sum(v for k, v in (counters.get('counts') or {}).items() if k.endswith(':cold_dm'))}</code> / {MAX_DAILY_COLD_DMS} per account\n"
             f"{emo('rocket','🚀')} <b>Group posts today:</b> <code>{sum(v for k, v in (counters.get('counts') or {}).items() if k.endswith(':group_post'))}</code> / {MAX_DAILY_GROUP_POSTS} per account\n"
             f"{emo('gear','⚙️')} <b>MTProto lookup:</b> {'ENABLED' if (BOT_API_ID and BOT_API_HASH) else 'DISABLED (Bot API fallback)'}\n"
