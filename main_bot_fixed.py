@@ -76,7 +76,7 @@ except ImportError:
     MessageService = tuple()
 
 # ── CONFIG ──
-BOT_TOKEN = "9258626494:AAGUyTUkMQVoMyjXSoJ5BAvfoSABmIvkcQ8"
+BOT_TOKEN = "9209710598:AAEBirkX5lrLvjWJnzeiLkmYPdV0z20P6JA"
 BOT_USERNAME = "tdxlybot"
 DATA_FILE = "users.json"
 SETTINGS_FILE = "settings.json"
@@ -85,9 +85,9 @@ NOTIFICATIONS_FILE = "notifications.json"
 FSUB_VERIFIED_FILE = "fsub_verified.json"
 BOT_MTPROTO_SESSION_FILE = "bot_mtproto_session.txt"
 # ── TELEGRAM MTProto API CREDENTIALS ──────────────────────────────────────
-# The old hard-coded pair (36035817 / bc844f2ada4cd0d5a432a10fecdde072) is DEAD.
-# Telegram answers "The api_id/api_hash combination is invalid" for it, which is
-# exactly the "❌ Error sending code" you saw.
+# Current pair: 37470765 / bc844f2ada4cd0d5a432a10fecdde072  (working).
+# If you ever see "api_id/api_hash combination is invalid" again, the app was
+# deleted on Telegram's side - create a new one and update both values.
 #
 # Fix it once (free, 2 minutes):
 #   1. open  https://my.telegram.org  and log in with your Telegram account
@@ -97,7 +97,7 @@ BOT_MTPROTO_SESSION_FILE = "bot_mtproto_session.txt"
 #   5. restart the bot
 #
 # Never borrow somebody else's api_id/api_hash: Telegram bans the account.
-API_ID = int(os.environ.get("TELEGRAM_API_ID") or 0) or 36035817
+API_ID = int(os.environ.get("TELEGRAM_API_ID") or 0) or 37470765
 API_HASH = os.environ.get("TELEGRAM_API_HASH") or "bc844f2ada4cd0d5a432a10fecdde072"
 
 API_CRED_HELP = (
@@ -112,7 +112,7 @@ API_CRED_HELP = (
     "5. Restart the bot.\n\n"
     "<b>Do NOT use someone else's api_id — Telegram bans the account.</b>"
 )
-ADMIN_ID = 8532267847
+ADMIN_ID = 8852578478
 
 # ══════════════════════════════════════════════════════════════════════════
 #  ANTI-BAN / ANTI-LOGOUT SAFETY CONFIG
