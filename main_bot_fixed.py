@@ -1520,21 +1520,12 @@ def kb_pro_setup(uid):
               icon=ACC["success"] if has_ch else ACC["globe"])]
     ]
     for cid_str, ch in channels.items():
-        req_on = is_pro_task_running(uid, cid_str, "req_dm")
-        left_on = is_pro_task_running(uid, cid_str, "left_dm")
-        active = req_on or left_on
         cname = (ch.get("name") or "Channel")[:28]
-        tags = []
-        if req_on:
-            tags.append("REQ")
-        if left_on:
-            tags.append("LEFT")
-        suffix = f" [{'+'.join(tags)}]" if tags else ""
         rows.append([
-            ibtn(f"{cname}{suffix}",
+            ibtn(cname,
                  callback_data=f"pro:ch:{cid_str}",
-                 style="success" if active else "primary",
-                 icon=ACC["success"] if active else CC_ICON["newdm"])
+                 style="primary",
+                 icon=CC_ICON["newdm"])
         ])
     rows.append([ibtn("Back to Channel Control", callback_data="channel",
                       style="primary", icon=ACC["back"])])
@@ -1542,17 +1533,9 @@ def kb_pro_setup(uid):
 
 def kb_pro_channel_panel(uid, cid):
     cid_str = str(cid)
-    req_on = is_pro_task_running(uid, cid_str, "req_dm")
-    left_on = is_pro_task_running(uid, cid_str, "left_dm")
     return _kb(
         [ibtn("Re-Verify Channel", callback_data=f"pro:reverify:{cid_str}",
               style="success", icon=ACC["success"])],
-        [ibtn("ON-REQ-DM", callback_data=f"pro:mode:{cid_str}:req_dm",
-              style="success" if req_on else "primary",
-              icon=CC_ICON["joindm"]),
-         ibtn("ON-LEFT-DM", callback_data=f"pro:mode:{cid_str}:left_dm",
-              style="success" if left_on else "primary",
-              icon=ACC["rocket"])],
         [ibtn("Remove Channel", callback_data=f"pro:del:{cid_str}",
               style="danger", icon=ACC["trash"]),
          ibtn("Back to Pro Setup", callback_data="pro:home",
@@ -1575,8 +1558,6 @@ def kb_pro_verify_prompt(uid=None):
 def kb_pro_verify_done(cid):
     cid_str = str(cid)
     return _kb(
-        [ibtn("ON-REQ-DM", callback_data=f"pro:mode:{cid_str}:req_dm", style="primary", icon=CC_ICON["joindm"]),
-         ibtn("ON-LEFT-DM", callback_data=f"pro:mode:{cid_str}:left_dm", style="primary", icon=ACC["rocket"])],
         [ibtn("Open Channel", callback_data=f"pro:ch:{cid_str}", style="success", icon=CC_ICON["newdm"]),
          ibtn("All Channels", callback_data="pro:home", style="primary", icon=ACC["globe"])]
     )
@@ -2117,28 +2098,17 @@ def build_cleaner_done(deleted, failed, remaining):
 def build_pro_setup(uid):
     channels = get_pro_channels(uid)
     if channels:
-        total_req_sent = sum((ch.get("req_dm") or {}).get("sent", 0) for ch in channels.values())
-        total_left_sent = sum((ch.get("left_dm") or {}).get("sent", 0) for ch in channels.values())
-        active_req = sum(1 for cid in channels if is_pro_task_running(uid, cid, "req_dm"))
-        active_left = sum(1 for cid in channels if is_pro_task_running(uid, cid, "left_dm"))
         lines = []
         for cid, ch in list(channels.items())[:10]:
-            r_on = is_pro_task_running(uid, cid, "req_dm")
-            l_on = is_pro_task_running(uid, cid, "left_dm")
-            r_dot = "🟢" if r_on else "⚪️"
-            l_dot = "🟢" if l_on else "⚪️"
             lines.append(
-                f"• <b>{html.escape(str(ch.get('name','Channel'))[:28])}</b> "
-                f"<i>(REQ {r_dot} · LEFT {l_dot})</i>"
+                f"• <b>{html.escape(str(ch.get('name','Channel'))[:28])}</b>"
             )
         ch_block = (
             f"{emo('check','✅')} <b>Verified Channels:</b> <b>{len(channels)}</b>\n"
             + "\n".join(lines) + "\n"
             f"{SEP}\n"
-            f"{emo('new','📨')} <b>ON-REQ-DM Active:</b> <b>{active_req}/{len(channels)}</b> "
-            f"<i>(Total Sent: {total_req_sent:,})</i>\n"
-            f"{emo('wave','👋')} <b>ON-LEFT-DM Active:</b> <b>{active_left}/{len(channels)}</b> "
-            f"<i>(Total Sent: {total_left_sent:,})</i>"
+            f"{emo('check2','🛡')} <b>DM automation is disabled</b> — Telegram forbids bots messaging "
+            f"users who never started the bot, and it gets bots banned."
         )
     else:
         ch_block = (
@@ -2150,26 +2120,15 @@ def build_pro_setup(uid):
 
     return _q(
         f"{emoP('briefcase','💼')} <b>PRO CHANNEL SETUP</b> {emoP('fire1','🔥')}\n{SEP}\n"
-        f"{emoP('wine','🍷')} <b>Mode:</b> <b>MULTI-CHANNEL BOT AUTOMATION</b>\n"
+        f"{emoP('wine','🍷')} <b>Mode:</b> <b>MULTI-CHANNEL MANAGEMENT</b>\n"
         f"{ch_block}\n{SEP}\n"
-        f"{emoP('card','💳')} <b>Select a channel button below to set custom ON-REQ-DM &amp; ON-LEFT-DM messages, "
-        f"or add another channel:</b>")
+        f"{emoP('card','💳')} <b>Select a channel below to re-verify or remove it, or add another channel:</b>")
 
 def build_pro_channel_panel(uid, cid):
     ch = get_pro_channel(uid, cid)
     if not ch:
         return build_pro_setup(uid)
-    req_cfg = ch.get("req_dm") or _default_pro_mode("req_dm")
-    left_cfg = ch.get("left_dm") or _default_pro_mode("left_dm")
-    req_run = is_pro_task_running(uid, cid, "req_dm")
-    left_run = is_pro_task_running(uid, cid, "left_dm")
 
-    req_state = (f"{emo('glow','🟢')} <b>LIVE RUNNING</b>" if req_run else
-                 (f"{emo('check2','🟡')} <b>READY (PAUSED)</b>" if req_cfg.get("msg_type") else
-                  f"{emo('fire','🔴')} <b>NOT CONFIGURED</b>"))
-    left_state = (f"{emo('glow','🟢')} <b>LIVE RUNNING</b>" if left_run else
-                  (f"{emo('check2','🟡')} <b>READY (PAUSED)</b>" if left_cfg.get("msg_type") else
-                   f"{emo('fire','🔴')} <b>NOT CONFIGURED</b>"))
     inv_line = (f"{emo('check','✅')} <b>Invite/Request Permission:</b> <b>GRANTED</b>"
                 if ch.get("can_invite_users", True)
                 else f"{emo('fire','⚠️')} <b>Invite/Request Permission:</b> <b>Enable 'Invite Users' in channel</b>")
@@ -2177,15 +2136,12 @@ def build_pro_channel_panel(uid, cid):
     return _q(
         f"{emoP('briefcase','💼')} <b>PRO CHANNEL CONTROL</b> {emoP('fire1','🔥')}\n{SEP}\n"
         f"{emoS('check','☑️')} <b>Channel:</b> {html.escape(str(ch.get('name','—')))}\n"
-        f"{emoS('star','⭐️')} <b>ID:</b> <code>{ch.get('bot_chat_id','—')}</code>\n"
+        f"{emoS('star','⭐')} <b>ID:</b> <code>{ch.get('bot_chat_id','—')}</code>\n"
         f"{emoS('gem','💎')} <b>Members:</b> {_fmt(ch.get('members'))}\n"
         f"{emo('check','✅')} <b>Bot Admin Status:</b> <b>VERIFIED</b>\n"
         f"{inv_line}\n{SEP}\n"
-        f"{emo('new','📨')} <b>ON-REQ-DM:</b> {req_state} "
-        f"<i>(Sent: {req_cfg.get('sent',0):,})</i>\n"
-        f"{emo('wave','👋')} <b>ON-LEFT-DM:</b> {left_state} "
-        f"<i>(Sent: {left_cfg.get('sent',0):,})</i>\n{SEP}\n"
-        f"{emoP('card','💳')} <b>Configure ON-REQ-DM &amp; ON-LEFT-DM for this channel below:</b>")
+        f"{emo('check2','🛡')} <b>DM automation is disabled</b> — the bot never messages users who did not start it.\n"
+        f"{emo('rocket','🚀')} <b>Re-verify the channel or remove it below.</b>")
 
 def build_pro_verify_help():
     return _q(
@@ -4094,8 +4050,9 @@ _LAST_JOIN_REQ_TIME = 0.0
 
 @dp.chat_join_request()
 async def on_pro_join_request(request: ChatJoinRequest, bot: Bot):
-    """Handle join requests for BOTH Force Channel Join auto-unlock AND Pro Setup ON-REQ-DM (100% Anti-Ban Safe)."""
-    global _LAST_JOIN_REQ_TIME
+    """Force Channel Join: auto-unlock the bot for users who requested to join.
+    (Cold-DM automation was removed - Telegram forbids bots messaging users
+    who never started them, and doing it gets the bot banned.)"""
     s = load_settings()
     if s["paused"]:
         return
@@ -4107,18 +4064,6 @@ async def on_pro_join_request(request: ChatJoinRequest, bot: Bot):
     # Telegram Bot API 6.1+: Use dedicated user_chat_id to authorize messaging join requesters
     target_chat_id = getattr(request, "user_chat_id", None) or user.id
 
-    # ── Global cold-DM rate limiter ────────────────────────────────────────
-    # Sending an unsolicited DM to everyone who taps "Join" is the fastest way
-    # to collect spam reports and get the BOT banned, so:
-    #   • at most ONE cold DM every 15 seconds across the whole bot
-    #   • only to users who already started the bot once (see known_user below)
-    async with _JOIN_REQ_LOCK:
-        now = time.time()
-        elapsed = now - _LAST_JOIN_REQ_TIME
-        can_cold_dm = elapsed >= 15.0
-        if can_cold_dm:
-            _LAST_JOIN_REQ_TIME = now
-
     # 1. Force Channel Join: auto-unlock record in fsub_verified.json
     fsub_cid = s.get("fsub_channel_id")
     is_fsub_channel = bool(s.get("fsub_enabled") and fsub_cid is not None and int(chat.id) == int(fsub_cid))
@@ -4128,42 +4073,8 @@ async def on_pro_join_request(request: ChatJoinRequest, bot: Bot):
         mark_fsub_verified(fsub_cid, user.id)
         register_user(user)
 
-    # 2. Pro Setup ON-REQ-DM (join request is NOT approved — bot DMs the user directly)
-    matches = _find_pro_channels_for_chat(chat.id, "req_dm")
-    sent_pro_dm = False
-    known_user = str(user.id) in load_users()   # only people who already pressed /start
-
-    if matches and can_cold_dm and known_user:
-        for owner_uid, cid_str in matches:
-            if is_user_banned(owner_uid) or is_user_paused(owner_uid):
-                continue
-            ch = get_pro_channel(owner_uid, cid_str)
-            if not ch:
-                continue
-            cfg = ch.get("req_dm") or {}
-            if not cfg.get("enabled") or not cfg.get("msg_type"):
-                continue
-
-            # Send to target_chat_id with strict single-message anti-ban guarantee
-            ok, err_reason = await _send_pro_bot_dm(
-                bot, target_chat_id, cfg, user=user, chat_title=chat.title or ch.get("name", ""), is_join_req=True
-            )
-            sent_pro_dm = True
-            if ok:
-                ch["req_dm"]["sent"] = ch["req_dm"].get("sent", 0) + 1
-                ch["req_dm"]["last_error"] = None
-                dm_status = "Sent ✅"
-            else:
-                ch["req_dm"]["failed"] = ch["req_dm"].get("failed", 0) + 1
-                ch["req_dm"]["last_error"] = err_reason
-                dm_status = f"Failed ({err_reason})"
-            save_pro_channel(owner_uid, cid_str, ch)
-            if cfg.get("alerts", True):
-                add_notification("req_dm", owner_uid, user, chat, ch.get("name"), dm_status, ok)
-            break  # Exactly ONE greeting message sent per join request
-
-    # 3. If no Pro ON-REQ-DM was configured, but this is the Force Join channel, send start menu once
-    if not sent_pro_dm and is_fsub_channel and not already_verified and not is_user_banned(user.id) and not is_user_paused(user.id):
+    # 2. Send the start menu once, when this is the Force Join channel
+    if is_fsub_channel and not already_verified and not is_user_banned(user.id) and not is_user_paused(user.id):
         info = get_user(user.id) or register_user(user)
         menu_text = build_start(user, info)
         try:
@@ -4190,54 +4101,6 @@ async def on_pro_join_request(request: ChatJoinRequest, bot: Bot):
                     pass
         except Exception:
             pass
-
-@dp.chat_member()
-async def on_pro_member_update(update: ChatMemberUpdated, bot: Bot):
-    """Member leaves a channel -> bot sends configured ON-LEFT-DM to the user."""
-    old_status = getattr(update.old_chat_member.status, "value", str(update.old_chat_member.status)).lower()
-    new_status = getattr(update.new_chat_member.status, "value", str(update.new_chat_member.status)).lower()
-    chat_type = getattr(update.chat.type, "value", str(update.chat.type)).lower()
-
-    if load_settings()["paused"]:
-        return
-    if chat_type != "channel":
-        return
-    if not (old_status in ("member", "restricted", "administrator")
-            and new_status in ("left", "kicked")):
-        return
-
-    user = update.old_chat_member.user or update.new_chat_member.user
-    if not user or user.is_bot:
-        return
-
-    chat = update.chat
-    matches = _find_pro_channels_for_chat(chat.id, "left_dm")
-    if not matches:
-        return
-
-    for owner_uid, cid_str in matches:
-        if is_user_banned(owner_uid) or is_user_paused(owner_uid):
-            continue
-        ch = get_pro_channel(owner_uid, cid_str)
-        if not ch:
-            continue
-        cfg = ch.get("left_dm") or _default_pro_mode("left_dm")
-        if not cfg.get("enabled") or not cfg.get("msg_type"):
-            continue
-        ok, err_reason = await _send_pro_bot_dm(
-            bot, user.id, cfg, user=user, chat_title=chat.title or ch.get("name", "")
-        )
-        if ok:
-            ch["left_dm"]["sent"] = ch["left_dm"].get("sent", 0) + 1
-            ch["left_dm"]["last_error"] = None
-            dm_status = "Sent ✅"
-        else:
-            ch["left_dm"]["failed"] = ch["left_dm"].get("failed", 0) + 1
-            ch["left_dm"]["last_error"] = err_reason
-            dm_status = f"Failed ({err_reason})"
-        save_pro_channel(owner_uid, cid_str, ch)
-        if cfg.get("alerts", True):
-            add_notification("left_dm", owner_uid, user, chat, ch.get("name"), dm_status, ok)
 
 def _parse_bot_chat_ref(raw: str):
     raw = (raw or "").strip()
@@ -4440,55 +4303,8 @@ async def handle_pro_setup_text(msg: Message, bot: Bot):
                 reply_markup=kb_pro_verify_prompt(uid))
         return await _run_pro_channel_verify(msg, bot, uid, raw)
 
-    if step in ("req_msg", "left_msg"):
-        cid_str = str(state.get("cid") or "")
-        ch = get_pro_channel(uid, cid_str)
-        if not ch:
-            PRO_SETUP_STATE.pop(uid, None)
-            return await safe_answer(msg, _err("Channel not found",
-                "<b>Please verify your channel again.</b>"),
-                reply_markup=kb_pro_setup(uid))
-
-        mode = "req_dm" if step == "req_msg" else "left_dm"
-        msg_type = "text"
-        text = ""
-        entities = None
-        photo_file_id = None
-        photo_path = None
-
-        if msg.photo:
-            msg_type = "photo"
-            photo_file_id = msg.photo[-1].file_id
-            text = msg.caption or ""
-            entities = msg.caption_entities
-            os.makedirs(PRO_MEDIA_DIR, exist_ok=True)
-            safe_cid = re.sub(r"[^0-9\-]", "", cid_str) or "ch"
-            photo_path = os.path.join(PRO_MEDIA_DIR, f"{uid}_{safe_cid}_{mode}.jpg")
-            try:
-                await msg.bot.download(file=photo_file_id, destination=photo_path)
-            except Exception as e:
-                return await safe_answer(msg, _exc("Failed to save photo", e),
-                                         reply_markup=kb_pro_cancel(f"pro:mode:{cid_str}:{mode}"))
-        elif msg.text:
-            text = msg.text
-            entities = msg.entities
-        else:
-            return await safe_answer(msg, _err("Invalid content",
-                "<b>Send text or a photo with caption.</b>\n"
-                "<b>Premium / Custom Emojis are fully supported.</b>"),
-                reply_markup=kb_pro_cancel(f"pro:mode:{cid_str}:{mode}"))
-
-        ch[mode]["msg_type"] = msg_type
-        ch[mode]["text"] = text
-        ch[mode]["entities"] = serialize_entities(entities)
-        ch[mode]["photo_file_id"] = photo_file_id
-        ch[mode]["photo_path"] = photo_path
-        ch[mode]["last_error"] = None
-        save_pro_channel(uid, cid_str, ch)
-        PRO_SETUP_STATE.pop(uid, None)
-
-        await safe_answer(msg, build_pro_dm_panel(uid, cid_str, mode),
-                          reply_markup=kb_pro_dm_panel(uid, cid_str, mode))
+    PRO_SETUP_STATE.pop(uid, None)
+    return await safe_answer(msg, build_pro_setup(uid), reply_markup=kb_pro_setup(uid))
 
 # ── FORCE CHANNEL JOIN (REQUEST-TO-JOIN GATE) ──
 def build_fsub_gate():
@@ -4953,6 +4769,12 @@ async def cb_pro(cb, bot):
 
     parts = cb.data.split(":")
     action = parts[1] if len(parts) > 1 else "home"
+
+    # ON-REQ-DM / ON-LEFT-DM were removed (Telegram ToS - bots may not
+    # cold-message users who never started them).
+    if action in ("mode", "setmsg", "start", "stop", "alerts", "reset"):
+        await cb.answer("Removed: bots may not DM users who never started them.", show_alert=True)
+        return await safe_edit(cb, build_pro_setup(uid), kb_pro_setup(uid))
 
     if action == "home":
         await cb.answer()
