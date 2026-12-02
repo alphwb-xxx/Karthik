@@ -322,8 +322,20 @@ def main():
         MessageHandler(filters.UpdateType.CHANNEL_POST, on_new_post)
     )
 
-    log.info("Bot started. Use /setsource, /settarget, then /clone")
-    app.run_polling(allowed_updates=["message", "channel_post"])
+    # Remove any webhook so polling can receive updates
+    async def _startup(application):
+        await application.bot.delete_webhook(drop_pending_updates=True)
+        me = await application.bot.get_me()
+        print(f"\n{'='*50}")
+        print(f"BOT IS RUNNING: @{me.username} (id={me.id})")
+        print(f"Send /start to @{me.username} in Telegram to test")
+        print(f"{'='*50}\n")
+        log.info("Bot @%s is online and polling", me.username)
+
+    app.post_init = _startup
+
+    log.info("Starting bot polling...")
+    app.run_polling(allowed_updates=["message", "channel_post"], drop_pending_updates=True)
 
 
 if __name__ == "__main__":
