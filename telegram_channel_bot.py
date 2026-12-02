@@ -46,20 +46,6 @@ log = logging.getLogger("channel_cloner")
 CHANNEL_LINK_RE = re.compile(r"https?://t\.me/([a-zA-Z0-9_]+)")
 USERNAME_RE = re.compile(r"^@?([a-zA-Z0-9_]{5,})$")
 
-HELP_TEXT = (
-    "🤖 *Channel Cloner Bot*\n\n"
-    "Commands:\n"
-    "/setsource <channel link or @username>  — set the source channel\n"
-    "/settarget <channel link or @username>  — set the target channel\n"
-    "/clone                                   — copy ALL existing content source → target\n"
-    "/status                                  — show current source / target\n"
-    "/help                                    — show this help\n\n"
-    "The bot must be an ADMIN in both channels.\n"
-    "Content is copied with `copyMessage`, so the source channel name and sender name are hidden "
-    "(no \"forwarded from\" tag). New posts in the source channel are also copied automatically."
-)
-
-
 def normalize_channel(value: str) -> str:
     value = value.strip()
     m = CHANNEL_LINK_RE.search(value)
@@ -241,8 +227,26 @@ async def on_new_post(update: Update, context: ContextTypes.DEFAULT_TYPE):
         log.warning("auto-copy failed %s: %s", msg.message_id, e)
 
 
+# Bot credentials (provided by user)
+BOT_TOKEN = "8327296832:AAGHnhM_Q6rcMugILtlDhOlttyJO_H_XmsI"
+BOT_USERNAME = "@AIO_HACKER_BOT"
+
+HELP_TEXT = (
+    f"🤖 *Channel Cloner Bot — {BOT_USERNAME}*\n\n"
+    "Commands:\n"
+    "/setsource <channel link or @username>  — set the source channel\n"
+    "/settarget <channel link or @username>  — set the target channel\n"
+    "/clone                                   — copy ALL existing content source → target\n"
+    "/status                                  — show current source / target\n"
+    "/help                                    — show this help\n\n"
+    "The bot must be an ADMIN in both channels.\n"
+    "Content is copied with `copyMessage`, so the source channel name and sender name are hidden "
+    "(no \"forwarded from\" tag). New posts in the source channel are also copied automatically."
+)
+
+
 def main():
-    token = os.environ.get("BOT_TOKEN")
+    token = os.environ.get("BOT_TOKEN") or BOT_TOKEN
     if not token:
         raise SystemExit("Set the BOT_TOKEN environment variable.")
 
